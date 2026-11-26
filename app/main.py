@@ -133,8 +133,11 @@ def login(body: models.Login, request: Request, response: Response, db: DB):
     with db.transaction():
         db.execute("DELETE FROM login_attempts WHERE expires_at<=now()")
         db.execute("DELETE FROM sessions WHERE expires_at<=now()")
-        db.execute("INSERT INTO login_attempts(source) VALUES (%s) ON CONFLICT DO NOTHING", (source,))
-        attempt = db.execute("SELECT failures FROM login_attempts WHERE source=%s FOR UPDATE", (source,)).fetchone()
+        attempt = db.execute(
+            """INSERT INTO login_attempts(source) VALUES (%s)
+               ON CONFLICT (source) DO UPDATE SET source=EXCLUDED.source
+               RETURNING failures""", (source,),
+        ).fetchone()
         if attempt["failures"] >= 5:
             raise HTTPException(429, "Слишком много попыток входа. Повторите через 15 минут.")
         account = db.execute(
@@ -151,7 +154,7 @@ def login(body: models.Login, request: Request, response: Response, db: DB):
             )
             account = None
         else:
-            db.execute("DELETE FROM login_attempts WHERE source=%s", (source,))
+            db.execute("UPDATE login_attempts SET failures=0 WHERE source=%s", (source,))
             previous = request.cookies.get(COOKIE)
             if previous:
                 db.execute("DELETE FROM sessions WHERE token_hash=%s", (digest(previous),))
