@@ -4,22 +4,32 @@
 
 ## Установка и запуск
 
-Нужны Python 3.12, PostgreSQL 16 с расширением `pgcrypto`, клиентские утилиты PostgreSQL 16, Bash и OpenSSL. Для демонстрации ТЗ предусматривает компьютер с 8 Гбайт ОЗУ, 5 Гбайт свободного места и экраном от 1280 × 720. Проверенная версия PostgreSQL — 16.15. Браузер должен поддерживать Fetch API и HTML `dialog`.
+Нужны Docker с Compose, Python 3.12, клиентские утилиты PostgreSQL 16, Bash и OpenSSL. PostgreSQL 16 запускается в Docker, а FastAPI и клиентские утилиты работают на хосте. Для демонстрации ТЗ предусматривает компьютер с 8 Гбайт ОЗУ, 5 Гбайт свободного места и экраном от 1280 × 720. Браузер должен поддерживать Fetch API и HTML `dialog`.
 
-1. Создайте **пустую** базу `grade_tracker` в PostgreSQL и назначьте владельцем отдельную локальную роль приложения. Для примера ниже предполагается, что администратор PostgreSQL уже настроил доступ этой роли. При подключении по паролю храните пароль в `PGPASSFILE` с правами 600. На демонстрационном экземпляре роль-владелец применяет схему и запускает приложение.
-2. Выполните из корня репозитория:
+1. Из корня репозитория создайте `.env` на основе примера и задайте случайный пароль.
+
+   ```bash
+   cp .env.example .env
+   chmod 600 .env
+   sed -i "s/replace_with_random_hex_password/$(openssl rand -hex 24)/" .env
+   source .env
+   docker compose up -d --wait db
+   ```
+
+   При первом запуске контейнер создаёт базу `grade_tracker` и применяет схему и процедуры из `db/`. Данные хранятся в именованном томе. С хоста база доступна по TCP на `127.0.0.1:55432`. Если этот порт занят, измените `POSTGRES_PORT` в `.env` и снова загрузите файл.
+
+   При переходе с локальной установки сохраните прежнее подключение для создания копии. Для переноса данных восстановите её в отдельную пустую базу внутри контейнера по инструкции ниже и укажите имя восстановленной базы в `DATABASE_URL`. Для восстановленной базы шаг загрузки демоданных пропускается.
+
+2. Установите зависимости приложения, один раз загрузите демоданные и запустите FastAPI.
 
    ```bash
    python3 -m venv app/venv
    app/venv/bin/pip install -r requirements.txt
-   cp .env.example .env
-   source .env
-   psql -X -v ON_ERROR_STOP=1 -d "$DATABASE_URL" -f db/01_schema.sql -f db/02_routines.sql
    scripts/demo.sh
    scripts/serve.sh
    ```
 
-   Если подключение отличается от локального, измените `DATABASE_URL` в `.env`. Например, `postgresql://grade_app@127.0.0.1:5432/grade_tracker`. Рабочие данные сохраняются в базе. При последующих запусках достаточно выполнить `source .env` и `scripts/serve.sh`.
+   При следующих запусках выполните `source .env`, `docker compose up -d --wait db` и `scripts/serve.sh`. Чтобы завершить работу, сначала остановите FastAPI и дождитесь резервной копии, затем выполните `docker compose stop db`.
 
 3. Откройте `http://127.0.0.1:8000`. Сценарий заполнения создаёт пользователей `dean`, `teacher`, `student` и `teacher2` и один раз выводит их случайные пароли. Для автоматизированной проверки можно задать пароли переменными `DEMO_DEAN_PASSWORD`, `DEMO_TEACHER_PASSWORD`, `DEMO_STUDENT_PASSWORD`, `DEMO_OTHER_PASSWORD`. Используйте случайные непустые значения до 72 байт. Демонстрационные сведения вымышлены.
 
@@ -34,8 +44,8 @@
 Для восстановления выберите последнюю корректную копию и подготовьте новую пустую базу:
 
 ```bash
-createdb grade_tracker_restore
-export RESTORE_DATABASE_URL='postgresql:///grade_tracker_restore'
+createdb --maintenance-db="$DATABASE_URL" grade_tracker_restore
+export RESTORE_DATABASE_URL="${DATABASE_URL%/*}/grade_tracker_restore"
 scripts/restore.sh "$BACKUP_DIR/имя-копии.dump"
 psql -X -d "$RESTORE_DATABASE_URL" -c "SELECT count_active_students('full_time')"
 psql -X -d "$RESTORE_DATABASE_URL" -c 'SELECT * FROM discipline_details(1)'
